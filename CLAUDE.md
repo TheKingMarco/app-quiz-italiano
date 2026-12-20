@@ -9,7 +9,7 @@ No build step, no package manager, no dependencies to install. Code and UI copy 
 |------|---------------|
 | `index.html` | Markup for every screen and modal. Tailwind is loaded from the CDN (`cdn.tailwindcss.com`, `darkMode: 'class'`). |
 | `style.css` | Custom styles, light/dark theme, animations. Reuse its classes and variables before adding new ones. |
-| `app.js` | App logic as an ES module: Firebase login, quiz flow, history, error bank. |
+| `app.js` | App logic as an ES module: Firebase login, quiz flow, history, error bank, Firestore sync of user data (`users/{uid}/data/{name}`, `localStorage` as local cache). |
 | `firebase-config.js` | Firebase config, enabled auth providers, optional `allowedEmails`. |
 | `questions.js` | The question database (`window.QUIZ_DATABASE`, ~2.6 MB). Loaded only after login. Never rewrite or reformat it whole. |
 | `factory/` | The software factory (`/factory`): backlog, dashboard, job state (`factory/jobs/`, gitignored). |

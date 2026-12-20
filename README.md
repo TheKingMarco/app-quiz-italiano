@@ -8,7 +8,7 @@ Web app statica (GitHub Pages) per allenarsi sui test di amministrazione.
 |------|-----------|
 | `index.html` | Markup di tutte le schermate e delle modali |
 | `style.css` | Stili, tema chiaro/scuro e animazioni |
-| `app.js` | Logica dell'app (modulo ES): login, quiz, storico, errori |
+| `app.js` | Logica dell'app (modulo ES): login, quiz, storico, errori, sincronizzazione dei dati utente su Firestore |
 | `firebase-config.js` | Configurazione Firebase e provider di accesso abilitati |
 | `questions.js` | Database delle domande (`window.QUIZ_DATABASE`), caricato solo dopo il login |
 
@@ -23,6 +23,7 @@ Web app statica (GitHub Pages) per allenarsi sui test di amministrazione.
 - Revisione finale con filtri (errate, saltate, segnate) e "Ripeti solo errori"
 - Banca degli errori per utente con ripasso dedicato
 - Storico con grafico dell'andamento e miglior risultato per materia
+- Storico, banca degli errori e quiz in corso salvati nell'account (Cloud Firestore) e sincronizzati tra dispositivi; `localStorage` resta come copia locale
 - Ricerca materie, tema chiaro/scuro, scorciatoie da tastiera (1–4 / A–D, ← →, F)
 
 ## Configurazione Firebase
@@ -32,6 +33,19 @@ Web app statica (GitHub Pages) per allenarsi sui test di amministrazione.
    - Facebook: crea un'app su [developers.facebook.com](https://developers.facebook.com/), copia App ID e App Secret in Firebase e incolla l'URI di redirect OAuth fornito da Firebase (`https://app-quiz-4d93b.firebaseapp.com/__/auth/handler`) nelle impostazioni di *Facebook Login* dell'app.
 3. **Authentication → Settings → Authorized domains**: aggiungi il dominio GitHub Pages (es. `thekingmarco.github.io`) ed eventuali domini personalizzati.
 4. Per disattivare un provider imposta `false` in `authProviders`; per limitare l'accesso a utenti specifici compila `allowedEmails`.
+5. **Firestore Database → Crea database**: crea il database Cloud Firestore del progetto (i dati di ogni utente vengono salvati in `users/{uid}/data/{history|mistakes|session}`).
+6. **Firestore Database → Regole**: pubblica queste regole di sicurezza, così ogni utente può leggere e scrivere solo i propri dati:
+   ```
+   rules_version = '2';
+   service cloud.firestore {
+     match /databases/{database}/documents {
+       match /users/{uid}/{document=**} {
+         allow read, write: if request.auth != null && request.auth.uid == uid;
+       }
+     }
+   }
+   ```
+   Se Firestore non è raggiungibile o le regole non sono pubblicate, l'app funziona comunque con i dati salvati solo sul dispositivo.
 
 ## Nota sulla sicurezza
 
