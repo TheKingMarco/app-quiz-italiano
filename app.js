@@ -6,6 +6,9 @@ import {
     signInWithEmailAndPassword, createUserWithEmailAndPassword,
     sendPasswordResetEmail, sendEmailVerification
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {
+    getFirestore, doc, getDoc, setDoc, serverTimestamp
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { firebaseConfig, authProviders, allowedEmails } from './firebase-config.js';
 
 // =====================================================================
@@ -145,6 +148,7 @@ $('confirm-ok-btn').addEventListener('click', () => {
 // AUTENTICAZIONE (Firebase)
 // =====================================================================
 let auth = null;
+let db = null;
 let currentUser = null;
 let isRegisterMode = false;
 
@@ -323,10 +327,65 @@ function loadQuestions() {
 // =====================================================================
 const userKey = (name) => `qm:${currentUser.uid}:${name}`;
 
+const USER_DATA = ['history', 'mistakes', 'session'];
+
+// Sincronizzazione su Firestore: un documento per dato in users/{uid}/data/{name},
+// con il valore salvato come stringa JSON (la stessa di localStorage)
+const remoteDoc = (uid, name) => doc(db, 'users', uid, 'data', name);
+
+let syncWarned = false;
+function syncFailed(error) {
+    console.warn('Sincronizzazione con Firestore non riuscita:', error);
+    if (syncWarned) return;
+    syncWarned = true;
+    toast('Impossibile sincronizzare i dati: verranno salvati solo su questo dispositivo.');
+}
+
+// Scrittura remota senza attesa: non blocca mai l'interfaccia
+function remoteSet(name, value) {
+    if (!db || !currentUser) return;
+    try {
+        setDoc(remoteDoc(currentUser.uid, name), {
+            json: JSON.stringify(value),
+            updatedAt: serverTimestamp()
+        }).catch(syncFailed);
+    } catch (error) {
+        syncFailed(error);
+    }
+}
+
+// Al login: il dato remoto, se esiste, sovrascrive quello locale;
+// altrimenti si carica su Firestore il dato locale (migrazione iniziale)
+async function syncUserData() {
+    try {
+        const uid = currentUser.uid;
+        const snaps = await Promise.all(USER_DATA.map(name => getDoc(remoteDoc(uid, name))));
+        snaps.forEach((snap, i) => {
+            const name = USER_DATA[i];
+            if (snap.exists()) {
+                const value = JSON.parse(snap.data().json);
+                if (value === null) storage.remove(userKey(name));
+                else storage.set(userKey(name), value);
+            } else {
+                const local = storage.get(userKey(name), null);
+                if (local !== null) remoteSet(name, local);
+            }
+        });
+    } catch (error) {
+        syncFailed(error);
+    }
+}
+
 function getHistory() { return storage.get(userKey('history'), []); }
-function setHistory(h) { storage.set(userKey('history'), h); }
+function setHistory(h) {
+    storage.set(userKey('history'), h);
+    remoteSet('history', h);
+}
 function getMistakes() { return storage.get(userKey('mistakes'), {}); }
-function setMistakes(m) { storage.set(userKey('mistakes'), m); }
+function setMistakes(m) {
+    storage.set(userKey('mistakes'), m);
+    remoteSet('mistakes', m);
+}
 
 const mistakeId = (q) => `${q.subject}::${q.question}`;
 
@@ -387,7 +446,7 @@ $('resume-btn').addEventListener('click', () => {
 });
 $('discard-resume-btn').addEventListener('click', () => {
     confirmDialog('Scartare il quiz?', 'Il quiz in sospeso verrà eliminato senza salvare il risultato.', 'Scarta', () => {
-        storage.remove(userKey('session'));
+        clearSession();
         renderHome();
     });
 });
@@ -530,8 +589,20 @@ function beginQuiz(isNew) {
     if (isNew) saveSession();
 }
 
-function saveSession() {
+// Salvataggio solo locale (usato dal timer ogni 5 secondi per limitare le scritture remote)
+function saveSessionLocal() {
     if (quiz && currentUser) storage.set(userKey('session'), quiz);
+}
+
+function saveSession() {
+    if (!quiz || !currentUser) return;
+    saveSessionLocal();
+    remoteSet('session', quiz);
+}
+
+function clearSession() {
+    storage.remove(userKey('session'));
+    remoteSet('session', null);
 }
 
 function isCorrect(i) {
@@ -569,7 +640,7 @@ function startTimer() {
     timerInterval = setInterval(() => {
         quiz.elapsed++;
         tick();
-        if (quiz && quiz.elapsed % 5 === 0) saveSession();
+        if (quiz && quiz.elapsed % 5 === 0) saveSessionLocal();
     }, 1000);
 }
 
@@ -869,7 +940,7 @@ function finishQuiz() {
     setHistory(history);
 
     lastResult = { details, setup: quiz.setup, settings: quiz.settings, label: quiz.subjectLabel };
-    storage.remove(userKey('session'));
+    clearSession();
     renderResults({ correct, wrong, skipped, total, duration: quiz.elapsed });
     quiz = null;
 }
@@ -1115,6 +1186,7 @@ function boot() {
         const app = initializeApp(firebaseConfig);
         auth = getAuth(app);
         auth.languageCode = 'it';
+        db = getFirestore(app);
     } catch (error) {
         console.error(error);
         showScreen('auth');
@@ -1142,12 +1214,16 @@ function boot() {
         renderUser(user);
         $('loading-text').textContent = 'Caricamento domande…';
         showScreen('loading');
+        // La sincronizzazione dei dati procede in parallelo al caricamento delle domande
+        const sync = syncUserData();
         try {
             await loadQuestions();
         } catch (error) {
             $('loading-text').textContent = 'Errore nel caricamento delle domande. Ricarica la pagina.';
             return;
         }
+        $('loading-text').textContent = 'Sincronizzazione dati…';
+        await sync;
         migrateLegacyHistory();
         renderHome();
     });
